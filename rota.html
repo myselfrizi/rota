@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shift Management Rota</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .cell-D { background-color: #fef08a; color: #854d0e; font-weight: bold; } 
+        .cell-N { background-color: #1e3a8a; color: #ffffff; font-weight: bold; } 
+        .cell-O { background-color: #f3f4f6; color: #9ca3af; } 
+        table { border-collapse: separate; border-spacing: 0; width: 100%; }
+        th, td { border: 1px solid #e5e7eb; padding: 0.5rem; text-align: center; cursor: pointer; user-select: none; min-width: 60px; }
+        th { background-color: #f9fafb; font-weight: 600; position: sticky; top: 0; z-index: 10; }
+        td:hover { opacity: 0.8; }
+        .sticky-col { position: sticky; left: 0; background-color: #ffffff; z-index: 20; font-weight: bold; text-align: left; box-shadow: 2px 0 5px rgba(0,0,0,0.05); min-width: 120px; }
+        th.sticky-col { z-index: 30; }
+        /* Scrollbar styling */
+        ::-webkit-scrollbar { height: 10px; width: 10px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 5px; }
+        ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 5px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 p-4 font-sans min-h-screen flex flex-col">
+
+    <div class="w-full flex-grow flex flex-col">
+        <header class="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
+            <div>
+                <h1 class="text-3xl font-bold text-gray-900">Shift Management Rota</h1>
+                <p class="text-sm text-gray-500 mt-1">Click cells to toggle Day (D), Night (N), Off (O). Edits are saved automatically.</p>
+            </div>
+            
+            <div class="flex items-center gap-4 bg-white p-2 rounded-lg shadow-sm border border-gray-200">
+                <button onclick="changeMonth(-1)" class="px-3 py-1 hover:bg-gray-100 rounded font-bold text-gray-600">&larr; Prev</button>
+                <h2 id="current-month-display" class="text-lg font-bold w-40 text-center text-gray-800">June 2026</h2>
+                <button onclick="changeMonth(1)" class="px-3 py-1 hover:bg-gray-100 rounded font-bold text-gray-600">Next &rarr;</button>
+            </div>
+
+            <button onclick="factoryReset()" class="px-4 py-2 bg-red-600 text-white rounded shadow hover:bg-red-700 transition whitespace-nowrap">Factory Reset</button>
+        </header>
+
+        <div class="grid grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-3 mb-6" id="metrics-container">
+            </div>
+
+        <div class="bg-white rounded-lg shadow overflow-x-auto border border-gray-200 flex-grow">
+            <table id="rota-table">
+                <thead>
+                    <tr id="table-header">
+                        </tr>
+                </thead>
+                <tbody id="table-body">
+                    </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const dayGuards = ['Aqib', 'Hafeez', 'Tahir', 'Haruna', 'Frances', 'Abida'];
+        const nightGuards = ['Sajid', 'Ali', 'Relief'];
+        const allGuards = [...dayGuards, ...nightGuards];
+        
+        let displayYear = 2026;
+        let displayMonth = 5; // 0-indexed (5 = June)
+        
+        let globalSchedule = JSON.parse(localStorage.getItem('rotaData')) || {};
+
+        function getIsoDate(dateObj) {
+            const year = dateObj.getFullYear();
+            const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const day = String(dateObj.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function generateDefaultsForMonth(year, month) {
+            let date = new Date(year, month, 1);
+            
+            while (date.getMonth() === month) {
+                let iso = getIsoDate(date);
+                let dayOfWeek = date.getDay(); // 0 is Sunday
+                
+                if (!globalSchedule[iso]) {
+                    globalSchedule[iso] = {};
+                    allGuards.forEach(g => globalSchedule[iso][g] = 'O');
+
+                    // Skip shift logic for days before project start
+                    if (iso >= '2026-06-19') {
+                        
+                        // Mon-Sat Day Team
+                        if (dayOfWeek !== 0) {
+                            dayGuards.forEach(g => globalSchedule[iso][g] = 'D');
+                        }
+
+                        // Specific exceptions for Sundays
+                        if (iso === '2026-06-21') {
+                            globalSchedule[iso]['Abida'] = 'D';
+                            globalSchedule[iso]['Hafeez'] = 'D';
+                        } else if (iso === '2026-06-28') {
+                            // No relief officer yet, use regular day guards
+                            globalSchedule[iso]['Aqib'] = 'D';
+                            globalSchedule[iso]['Tahir'] = 'D';
+                        } else if (dayOfWeek === 0) {
+                            // Standard Sunday from July onwards
+                            globalSchedule[iso]['Relief'] = 'D';
+                            
+                            // Rotate a day guard for the second Sunday slot
+                            let refDate = new Date(2026, 6, 5); // July 5th
+                            let weeksDiff = Math.floor((date - refDate) / (7 * 24 * 60 * 60 * 1000));
+                            if(weeksDiff < 0) weeksDiff = 0;
+                            let rotatingGuard = dayGuards[weeksDiff % dayGuards.length];
+                            globalSchedule[iso][rotatingGuard] = 'D';
+                        }
+
+                        // Night Pool Logic (Sajid, Ali, Relief)
+                        if (iso < '2026-06-29') {
+                            // Relief officer hasn't started. Sajid and Ali cover all nights.
+                            globalSchedule[iso]['Sajid'] = 'N';
+                            globalSchedule[iso]['Ali'] = 'N';
+                        } else {
+                            // Relief officer active
+                            if (dayOfWeek >= 1 && dayOfWeek <= 3) { // Mon, Tue, Wed
+                                globalSchedule[iso]['Sajid'] = 'N';
+                                globalSchedule[iso]['Ali'] = 'N';
+                            } else if (dayOfWeek === 4) { // Thu
+                                globalSchedule[iso]['Sajid'] = 'N';
+                                globalSchedule[iso]['Relief'] = 'N';
+                            } else if (dayOfWeek === 5) { // Fri
+                                globalSchedule[iso]['Ali'] = 'N';
+                                globalSchedule[iso]['Relief'] = 'N';
+                            } else if (dayOfWeek === 6 || dayOfWeek === 0) { // Sat, Sun
+                                globalSchedule[iso]['Sajid'] = 'N';
+                                globalSchedule[iso]['Ali'] = 'N';
+                            }
+                        }
+                    }
+                }
+                date.setDate(date.getDate() + 1);
+            }
+        }
+
+        function saveData() {
+            localStorage.setItem('rotaData', JSON.stringify(globalSchedule));
+            updateMetrics();
+        }
+
+        function changeMonth(offset) {
+            displayMonth += offset;
+            if (displayMonth > 11) {
+                displayMonth = 0;
+                displayYear++;
+            } else if (displayMonth < 0) {
+                displayMonth = 11;
+                displayYear--;
+            }
+            renderView();
+        }
+
+        function renderView() {
+            generateDefaultsForMonth(displayYear, displayMonth);
+            
+            const monthName = new Date(displayYear, displayMonth, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+            document.getElementById('current-month-display').innerText = monthName;
+
+            const header = document.getElementById('table-header');
+            header.innerHTML = '<th class="sticky-col">Officer</th>';
+            
+            let date = new Date(displayYear, displayMonth, 1);
+            let monthDates = [];
+            
+            while (date.getMonth() === displayMonth) {
+                let iso = getIsoDate(date);
+                monthDates.push(iso);
+                
+                let dayName = date.toLocaleDateString('en-GB', { weekday: 'short' });
+                let dateNum = date.getDate();
+                
+                header.innerHTML += `<th>${dateNum}<br><span class="text-xs text-gray-500">${dayName}</span></th>`;
+                date.setDate(date.getDate() + 1);
+            }
+
+            const body = document.getElementById('table-body');
+            body.innerHTML = '';
+
+            allGuards.forEach(guard => {
+                let row = document.createElement('tr');
+                row.innerHTML = `<td class="sticky-col">${guard}</td>`;
+                
+                monthDates.forEach(iso => {
+                    let cellState = globalSchedule[iso][guard];
+                    let td = document.createElement('td');
+                    td.className = `cell-${cellState}`;
+                    td.innerText = cellState;
+                    
+                    td.onclick = () => {
+                        let nextState = cellState === 'O' ? 'D' : (cellState === 'D' ? 'N' : 'O');
+                        globalSchedule[iso][guard] = nextState;
+                        td.className = `cell-${nextState}`;
+                        td.innerText = nextState;
+                        saveData();
+                    };
+                    row.appendChild(td);
+                });
+                body.appendChild(row);
+            });
+
+            updateMetrics();
+        }
+
+        function updateMetrics() {
+            const container = document.getElementById('metrics-container');
+            container.innerHTML = '';
+
+            // Calculate metrics ONLY for the currently displayed month
+            let date = new Date(displayYear, displayMonth, 1);
+            let monthDates = [];
+            while (date.getMonth() === displayMonth) {
+                monthDates.push(getIsoDate(date));
+                date.setDate(date.getDate() + 1);
+            }
+
+            allGuards.forEach(guard => {
+                let totalShifts = 0;
+                monthDates.forEach(iso => {
+                    if (globalSchedule[iso] && (globalSchedule[iso][guard] === 'D' || globalSchedule[iso][guard] === 'N')) {
+                        totalShifts++;
+                    }
+                });
+
+                let totalHours = totalShifts * 12;
+                let bgClass = (guard === 'Sajid' && totalHours >= 288) ? 'bg-green-100 border-green-300' : 'bg-white border-gray-200';
+
+                container.innerHTML += `
+                    <div class="p-3 rounded border ${bgClass} shadow-sm flex flex-col items-center">
+                        <span class="text-[10px] font-bold text-gray-500 uppercase tracking-wide">${guard}</span>
+                        <span class="text-xl font-bold text-gray-900 leading-tight">${totalHours} <span class="text-xs font-normal text-gray-600">hrs</span></span>
+                        <span class="text-[10px] text-gray-400">${totalShifts} shifts</span>
+                    </div>
+                `;
+            });
+        }
+
+        function factoryReset() {
+            if (confirm("Are you sure you want to erase all edits and rebuild the schedule from the default logic?")) {
+                localStorage.removeItem('rotaData');
+                globalSchedule = {};
+                renderView();
+            }
+        }
+
+        // Boot
+        renderView();
+    </script>
+</body>
+</html>
